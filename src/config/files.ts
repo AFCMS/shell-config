@@ -41,7 +41,7 @@ export async function readConfigFile(path: string) {
   }
 }
 
-type ConfigFile = Awaited<ReturnType<typeof readConfigFile>>;
+export type ConfigFile = Awaited<ReturnType<typeof readConfigFile>>;
 
 export async function writeConfigFile(file: ConfigFile, text: string): Promise<void> {
   if (file.text === text) return;

@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
 
 import { parse } from "jsonc-parser";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { runCommand } from "../command.ts";
 import { which } from "../linux/utils/which.ts";
@@ -33,6 +33,7 @@ beforeEach(async () => {
   };
   vi.stubEnv("XDG_CONFIG_HOME", undefined);
   vi.stubEnv("APPDATA", undefined);
+  vi.stubEnv("LOCALAPPDATA", undefined);
   vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", undefined);
   vi.mocked(which).mockReset();
   vi.mocked(runCommand).mockReset();
@@ -210,5 +211,163 @@ test.each([
   await configureApps(context);
   expect(parse(await readFile(join(userDir, "settings.json"), "utf8"))).toMatchObject({
     "editor.fontFamily": "'FiraCode Nerd Font Mono', monospace",
+  });
+});
+
+describe("Windows Terminal", () => {
+  beforeEach(() => {
+    context = { ...context, system: { os: "windows", arch: "x86_64", user: "alice", homeDir } };
+  });
+
+  test("sets shared font defaults for detected installations and leaves profile overrides alone", async () => {
+    const appData = join(homeDir, "local app data");
+    const portable = join(homeDir, "portable");
+    vi.stubEnv("LOCALAPPDATA", appData);
+    vi.mocked(which).mockResolvedValue(join(portable, "WindowsTerminal.exe"));
+
+    const paths = [
+      join(
+        appData,
+        "Packages",
+        "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
+        "LocalState",
+        "settings.json",
+      ),
+      join(
+        appData,
+        "Packages",
+        "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe",
+        "LocalState",
+        "settings.json",
+      ),
+      join(
+        appData,
+        "Packages",
+        "Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe",
+        "LocalState",
+        "settings.json",
+      ),
+      join(appData, "Microsoft", "Windows Terminal", "settings.json"),
+      join(portable, "settings", "settings.json"),
+    ];
+    const original = [
+      "\uFEFF{",
+      "\t// Keep my layout",
+      '\t"profiles": {',
+      '\t\t"defaults": { "font": { "weight": "bold" } },',
+      '\t\t"list": [{ "name": "Custom", "font": { "face": "Iosevka", "size": 18 } }],',
+      "\t},",
+      "}",
+      "",
+    ].join("\r\n");
+    for (const path of paths) {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, original);
+    }
+    await writeFile(join(portable, ".portable"), "");
+
+    await configureApps(context);
+    expect(which).toHaveBeenCalledWith("WindowsTerminal");
+    for (const path of paths) {
+      const text = await readFile(path, "utf8");
+      expect(text).toContain("\t// Keep my layout\r\n");
+      expect(text.startsWith("\uFEFF")).toBe(true);
+      expect(text.replaceAll("\r\n", "")).not.toContain("\n");
+      expect(parse(text.slice(1))).toEqual({
+        profiles: {
+          defaults: { font: { face: "Hack Nerd Font Mono", size: 10, weight: "bold" } },
+          list: [{ name: "Custom", font: { face: "Iosevka", size: 18 } }],
+        },
+      });
+      expect(await readFile(path + ".bak", "utf8")).toBe(original);
+    }
+
+    const first = await stat(paths[0]);
+    await configureApps(context);
+    expect((await stat(paths[0])).mtimeMs).toBe(first.mtimeMs);
+    expect(console.log).toHaveBeenCalledTimes(paths.length);
+  });
+
+  test.each([
+    [{ font: { face: "Cascadia Mono", size: 12 } }, { font: { face: "Cascadia Mono", size: 12 } }],
+    [{ font: { face: "Iosevka" } }, { font: { face: "Iosevka", size: 10 } }],
+    [{ font: { size: 16 } }, { font: { size: 16, face: "Hack Nerd Font Mono" } }],
+    [
+      { fontFace: "Cascadia Mono", fontSize: 12 },
+      { fontFace: "Cascadia Mono", fontSize: 12 },
+    ],
+    [
+      { fontSize: 16, fontWeight: "bold" },
+      { fontSize: 16, fontWeight: "bold", fontFace: "Hack Nerd Font Mono" },
+    ],
+  ])(
+    "preserves explicitly saved modern and legacy font defaults: %j",
+    async (defaults, expected) => {
+      const dir = join(homeDir, "AppData", "Local", "Microsoft", "Windows Terminal");
+      const path = join(dir, "settings.json");
+      const original = JSON.stringify({ profiles: { defaults } });
+      await mkdir(dir, { recursive: true });
+      await writeFile(path, original);
+      vi.stubEnv("LOCALAPPDATA", "relative");
+
+      await configureApps(context);
+
+      const text = await readFile(path, "utf8");
+      expect(parse(text)).toEqual({ profiles: { defaults: expected } });
+      const unchanged = JSON.stringify(defaults) === JSON.stringify(expected);
+      expect(text === original).toBe(unchanged);
+      expect((await readdir(dir)).sort()).toEqual(
+        unchanged ? ["settings.json"] : ["settings.json", "settings.json.bak"],
+      );
+    },
+  );
+
+  test("migrates a legacy profile list without losing its contents or comments", async () => {
+    const dir = join(homeDir, "AppData", "Local", "Microsoft", "Windows Terminal");
+    const path = join(dir, "settings.json");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path,
+      '{\n  "profiles": [\n    // Keep this profile\n    { "name": "Legacy", "fontSize": 16 },\n  ],\n}\n',
+    );
+
+    await configureApps(context);
+
+    const text = await readFile(path, "utf8");
+    expect(text).toContain("// Keep this profile");
+    expect(parse(text)).toEqual({
+      profiles: {
+        defaults: { font: { face: "Hack Nerd Font Mono", size: 10 } },
+        list: [{ name: "Legacy", fontSize: 16 }],
+      },
+    });
+  });
+
+  test("does not create settings for a terminal that has not run", async () => {
+    const localState = join(
+      homeDir,
+      "AppData",
+      "Local",
+      "Packages",
+      "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
+      "LocalState",
+    );
+    await mkdir(localState, { recursive: true });
+
+    await configureApps(context);
+
+    expect(await readdir(localState)).toEqual([]);
+  });
+
+  test("leaves ambiguous font defaults unchanged", async () => {
+    const dir = join(homeDir, "AppData", "Local", "Microsoft", "Windows Terminal");
+    const path = join(dir, "settings.json");
+    const original = '{"profiles":{"defaults":{"font":{"face":"Cascadia Mono","face":"Iosevka"}}}}';
+    await mkdir(dir, { recursive: true });
+    await writeFile(path, original);
+
+    await expect(configureApps(context)).rejects.toThrow("Duplicate setting face");
+    expect(await readFile(path, "utf8")).toBe(original);
+    await expect(stat(path + ".bak")).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
