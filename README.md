@@ -17,7 +17,7 @@ from the official Starship release and installs it in `~/.local/bin`.
 Hack and FiraCode Nerd Fonts are installed automatically on Windows and on Linux sessions
 with `DISPLAY` or `WAYLAND_DISPLAY` set. Headless Linux runs skip fonts. Font archives come
 from Nerd Fonts v3.4.0 and are verified with pinned SHA-256 checksums. After successful font
-registration, the installer configures detected VS Code and VS Code Insiders user settings.
+registration, the installer configures supported VS Code, VS Code Insiders, and Ptyxis settings.
 For other terminals, select **Hack Nerd Font Mono** or **FiraCode Nerd Font Mono** manually.
 
 ## Run the installer
@@ -87,12 +87,17 @@ acceleration on. Restart VS Code to load newly installed fonts.
 
 JSONC comments, unrelated settings, indentation and line endings are preserved. The first
 previous settings file is saved beside it with a `.bak` suffix. Malformed settings are left
-unchanged and reported as an error. Runs that skip font installation leave app settings alone.
-Only the local default user settings are configured; remote server settings and named profiles
-are left alone.
+unchanged and reported as an error. Only the local default user settings are configured;
+remote server settings and named profiles are left alone.
 
-App support lives in [`src/apps/`](src/apps/). To add an app such as Windows Terminal or
-Ptyxis, implement an `AppConfigurator` from [`types.ts`](src/apps/types.ts) and register it in
+On Linux, the installer sets **Hack Nerd Font Mono** at **10 pt** for native and Flathub
+Ptyxis. It leaves both font preferences alone if either is already customized, even if a
+saved value matches the default. Run from your desktop session; native Ptyxis configuration
+uses GJS from the desktop, and the Flathub version uses GJS from its Flatpak runtime.
+Runs that skip font installation leave app settings alone.
+
+App support lives in [`src/apps/`](src/apps/). To add an app such as Windows Terminal,
+implement an `AppConfigurator` from [`types.ts`](src/apps/types.ts) and register it in
 [`configure.ts`](src/apps/configure.ts). Each app owns detection, supported platforms and its
 settings format; it receives the target account and the installed font families. JSONC apps
 can reuse [`updateJsoncConfig`](src/config/jsonc.ts).
