@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 
 import { parse } from "jsonc-parser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -104,6 +105,55 @@ test("does not run a Ptyxis Flatpak that is not installed", async () => {
     expect.anything(),
   );
 });
+
+test.each(["font-name", "use-system-font"])(
+  "does not change either Ptyxis font preference when %s was explicitly saved at its default",
+  async (savedKey) => {
+    vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/unused-in-test");
+    vi.mocked(which).mockResolvedValueOnce(join(homeDir, "gjs")).mockResolvedValueOnce(null);
+    vi.mocked(runCommand).mockResolvedValue({
+      code: 0,
+      success: true,
+      stderr: "",
+      stdout: "",
+      signal: null,
+    });
+
+    await configureApps(context);
+
+    expect(runCommand).toHaveBeenCalledTimes(1);
+    const [, args] = vi.mocked(runCommand).mock.calls[0];
+    const defaultValue = { equal: () => true };
+    const getUserValue = vi.fn<(key: string) => typeof defaultValue | null>((key) =>
+      key === savedKey ? defaultValue : null,
+    );
+    const delay = vi.fn<() => void>();
+    const schema = {
+      has_key: () => true,
+      get_key: () => ({ get_default_value: () => defaultValue }),
+    };
+
+    runInNewContext(args![1], {
+      ARGV: [args![2]],
+      imports: {
+        gi: {
+          Gio: {
+            SettingsSchemaSource: { get_default: () => ({ lookup: () => schema }) },
+            Settings: class {
+              is_writable = () => true;
+              get_user_value = getUserValue;
+              get_value = () => defaultValue;
+              delay = delay;
+            },
+          },
+        },
+      },
+    });
+
+    expect(getUserValue).toHaveBeenCalledWith(savedKey);
+    expect(delay).not.toHaveBeenCalled();
+  },
+);
 
 test("configures detected VS Code and Insiders user settings for the installed fonts", async () => {
   for (const name of ["Code", "Code - Insiders"]) {

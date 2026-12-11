@@ -32,13 +32,11 @@ export async function which(command: string): Promise<string | null> {
           continue;
         }
       }
-      if (
-        !(
-          error instanceof Error &&
-          "code" in error &&
-          (error.code === "ENOENT" || error.code === "EACCES" || error.code === "ENOTDIR")
-        )
-      )
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === "EACCES" || error.code === "ENOTDIR")
+      ))
         throw error;
     }
   }

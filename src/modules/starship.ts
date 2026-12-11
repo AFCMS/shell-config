@@ -66,14 +66,12 @@ export async function installStarship(system: SystemInfo): Promise<void> {
     try {
       await link(executable, target);
     } catch (error) {
-      if (
-        !(
-          error instanceof Error &&
-          "code" in error &&
-          error.code === "EEXIST" &&
-          (await checkExec(target))
-        )
-      )
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "EEXIST" &&
+        (await checkExec(target))
+      ))
         throw error;
     }
   } finally {
