@@ -45,7 +45,7 @@ jobs:
         run: pnpm test
 
       - name: Lint
-        run: pnpm lint
+        run: pnpm lint:check
 
       - name: Format
         run: pnpm format:check
